@@ -28,13 +28,20 @@ type Config struct {
 	Polkit    bool    `json:"polkit"`
 	Login     bool    `json:"login"`
 	Threshold float64 `json:"threshold"`
+	Blink     bool    `json:"blink"` // sign in only after a blink
 }
+
+// DefaultConfig has every place off and the blink check on.
+func DefaultConfig() Config { return Config{Threshold: DefaultThreshold, Blink: true} }
+
+// The lowest threshold is the one OpenCV documents for SFace.
+const MinThreshold, MaxThreshold = 0.363, 0.95
 
 // DefaultThreshold is stricter than the 0.363 OpenCV documents for SFace on
 // colour photos, because it has not been tuned for infrared.
 const DefaultThreshold = 0.5
 
-// Set switches one place on or off. "all" means every place.
+// Set switches one place, or the blink check, on or off. "all" means every place.
 func (c *Config) Set(place string, on bool) error {
 	switch place {
 	case "lock":
@@ -45,10 +52,12 @@ func (c *Config) Set(place string, on bool) error {
 		c.Polkit = on
 	case "login":
 		c.Login = on
+	case "blink":
+		c.Blink = on
 	case "all":
 		c.Lock, c.Sudo, c.Polkit, c.Login = on, on, on, on
 	default:
-		return errors.New("unknown place " + place + ": use lock, sudo, polkit, login or all")
+		return errors.New("unknown place " + place + ": use lock, sudo, polkit, login, blink or all")
 	}
 	return nil
 }
@@ -85,14 +94,19 @@ type Attempt struct {
 }
 
 type Request struct {
-	Op      string `json:"op"` // status, auth, test, enroll, delete, set, watch
-	User    string `json:"user,omitempty"`
-	Service string `json:"service,omitempty"`
-	RHost   string `json:"rhost,omitempty"`
-	Name    string `json:"name,omitempty"`
-	ID      string `json:"id,omitempty"`
-	Place   string `json:"place,omitempty"`
-	On      bool   `json:"on,omitempty"`
+	// status, auth, test, measure, enroll, delete, set, threshold, watch,
+	// secret-set, secret-forget
+	Op      string  `json:"op"`
+	Value   float64 `json:"value,omitempty"`  // threshold
+	Secret  []byte  `json:"secret,omitempty"` // login password, for the keyring
+	Want    bool    `json:"want,omitempty"`   // auth: the caller can use a saved password
+	User    string  `json:"user,omitempty"`
+	Service string  `json:"service,omitempty"`
+	RHost   string  `json:"rhost,omitempty"`
+	Name    string  `json:"name,omitempty"`
+	ID      string  `json:"id,omitempty"`
+	Place   string  `json:"place,omitempty"`
+	On      bool    `json:"on,omitempty"`
 }
 
 type Event struct {
@@ -106,8 +120,11 @@ type Event struct {
 	Faces    []Face    `json:"faces,omitempty"`
 	Attempts []Attempt `json:"attempts,omitempty"`
 	Attempt  *Attempt  `json:"attempt,omitempty"`
-	Busy     bool      `json:"busy,omitempty"`  // watch: the camera is on
-	Place    string    `json:"place,omitempty"` // watch: what it is used for
+	Scores   []float64 `json:"scores,omitempty"`  // measure
+	Secret   []byte    `json:"secret,omitempty"`  // only ever sent to root
+	Keyring  bool      `json:"keyring,omitempty"` // status: a password is saved
+	Busy     bool      `json:"busy,omitempty"`    // watch: the camera is on
+	Place    string    `json:"place,omitempty"`   // watch: what it is used for
 }
 
 // Call sends one request and passes every event to each. It returns the last

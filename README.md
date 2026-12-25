@@ -8,6 +8,8 @@ Face sign-in for Linux with an infrared camera: unlock the GNOME lock screen, si
 
 - Lock screen, sign-in after boot, `sudo` and polkit dialogs, each switched on or off separately
 - Your password always works: the face check can only add a way in, never remove one
+- Blink check, so that a printed photo is not enough
+- Optionally opens the GNOME keyring when you sign in by face
 - Face data encrypted by default; no pictures are stored
 - Settings app built with GTK 4 and libadwaita
 - A tray icon and notification only while the camera is in use
@@ -23,7 +25,7 @@ Face sign-in for Linux with an infrared camera: unlock the GNOME lock screen, si
 On Fedora, install the build dependencies:
 
 ```sh
-sudo dnf install golang gcc-c++ opencv-devel gtk4-devel libadwaita-devel gobject-introspection-devel
+sudo dnf install golang gcc-c++ opencv-devel gtk4-devel libadwaita-devel gobject-introspection-devel pam-devel libxcrypt-devel
 ```
 
 ## Install
@@ -47,7 +49,10 @@ faceunlock status                 camera, faces, switches, recent attempts
 faceunlock add <name>             add your face
 faceunlock delete <id>            delete one face
 faceunlock test                   look once and show the score
-faceunlock on|off <place>         lock, sudo, polkit, login or all
+faceunlock on|off <place>         lock, sudo, polkit, login, blink or all
+faceunlock measure                score whoever is in front, for 6 seconds
+faceunlock threshold <value>      how alike a face must be (default 0.50)
+faceunlock keyring set|forget     open the keyring when you sign in by face
 ```
 
 ## How it works
@@ -58,8 +63,23 @@ faceunlock on|off <place>         lock, sudo, polkit, login or all
 | `faceunlock` | Terminal tool, installer, and the helper that PAM runs through `pam_exec` |
 | `faceunlock-settings` | Settings window |
 | `faceunlock tray` | Per-user service that shows when the camera is on |
+| `pam_faceunlock.so` | Small PAM module for GDM, which can hand a saved password on to the keyring |
 
-PAM calls the helper, which asks the service over a Unix socket. The service checks the caller, detects the face with [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet), compares it with [SFace](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface) through OpenCV, and needs two matching frames within four seconds.
+PAM calls the helper, which asks the service over a Unix socket. The service checks the caller, detects the face with [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet), compares it with [SFace](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface) through OpenCV, and needs two matching frames and a blink. A blink is seen when both eyes stop looking like they did a moment before, and then return.
+
+## Keyring
+
+Signing in by face gives GNOME no password, so the keyring stays locked. To open it, run `faceunlock keyring set` (or use the settings window). Your login password is then stored encrypted, released only to the GDM login running as root, checked against `/etc/shadow`, and passed to the normal password rules. After you change your password, save it again; an old one is ignored.
+
+**This is a real trade-off:** anyone with root on the machine can recover the saved password. Leave it unset if that is not acceptable.
+
+## Choosing the threshold
+
+Run `faceunlock measure` yourself in different light, then ask other people to sit in front while you run it again. Set the threshold above their highest score and below your usual one:
+
+```sh
+faceunlock threshold 0.6
+```
 
 ## Security
 
@@ -70,10 +90,10 @@ PAM calls the helper, which asks the service over a Unix socket. The service che
 
 Know the limits:
 
-- **This is weaker than a strong password, Face ID or Windows Hello.** There is no depth or liveness detection, so an infrared print of your face might be accepted.
-- The match threshold (0.50) has not been evaluated against a set of other people's faces.
-- Face sign-in does not unlock the GNOME keyring.
-- The installer creates `/etc/pam.d/polkit-1` and `/etc/pam.d/gdm-password` as copies of the vendor files, so vendor updates to those two are not picked up until you uninstall.
+- **This is weaker than a strong password, Face ID or Windows Hello.** There is no depth sensing. The blink check stops a still photo, but a printed face with the eyes cut out, held over a real person, could pass it.
+- The default threshold (0.50) has not been evaluated against a large set of faces. Measure it with the people around you.
+- The installer creates `/etc/pam.d/polkit-1` and `/etc/pam.d/gdm-password` from the vendor files. They are rebuilt automatically when a system update changes the originals; edits you make to these two copies are overwritten.
+- If GDM sign-in ever misbehaves, switch to a text console (Ctrl+Alt+F3), sign in with your password and run `sudo faceunlock uninstall`.
 
 ## Uninstall
 
@@ -85,7 +105,7 @@ sudo faceunlock uninstall --purge     # also deletes face data and the key
 ## Development
 
 ```sh
-make test                                               # unit tests, no camera needed
+make test                                               # unit tests and the PAM module, no camera or root needed
 FACEUNLOCK_CAMERA=1 go test -v ./internal/vision ./cmd/faceunlockd   # with the camera; look at it
 ```
 

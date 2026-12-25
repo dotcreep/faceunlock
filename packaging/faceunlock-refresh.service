@@ -1,0 +1,9 @@
+[Unit]
+Description=Rebuild face unlock's copies of PAM files after a system update
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/faceunlock/faceunlock refresh
+
+[Install]
+WantedBy=multi-user.target

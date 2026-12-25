@@ -71,6 +71,38 @@ func (s *Store) Save(uid uint32, faces []Face) error {
 	return WriteFile(s.path(uid), s.aead.Seal(nil, nil, plain, aad(uid)), 0o600)
 }
 
+func (s *Store) secretPath(uid uint32) string {
+	return filepath.Join(s.dir, strconv.FormatUint(uint64(uid), 10)+".secret")
+}
+
+// secretAAD differs from aad, so a face file cannot pose as a password.
+func secretAAD(uid uint32) []byte { return append(aad(uid), ":secret"...) }
+
+// SaveSecret keeps the login password that opens the keyring. An empty one
+// removes it.
+func (s *Store) SaveSecret(uid uint32, secret []byte) error {
+	if len(secret) == 0 {
+		err := os.Remove(s.secretPath(uid))
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	return WriteFile(s.secretPath(uid), s.aead.Seal(nil, nil, secret, secretAAD(uid)), 0o600)
+}
+
+// Secret returns the saved password, or nil.
+func (s *Store) Secret(uid uint32) ([]byte, error) {
+	data, err := os.ReadFile(s.secretPath(uid))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.aead.Open(nil, nil, data, secretAAD(uid))
+}
+
 // WriteFile replaces a file in one step.
 func WriteFile(path string, data []byte, mode os.FileMode) error {
 	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")

@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch the system PAM files that face unlock copies
+
+[Path]
+PathChanged=/usr/lib/pam.d/polkit-1
+PathChanged=/usr/lib/pam.d/gdm-password
+
+[Install]
+WantedBy=multi-user.target

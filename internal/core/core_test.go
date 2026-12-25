@@ -45,22 +45,79 @@ func TestStore(t *testing.T) {
 
 func TestPam(t *testing.T) {
 	in := "#%PAM-1.0\n-auth  optional  x.so\nauth include system-auth\naccount include system-auth\n"
-	out, ok := PamAdd(in)
-	if !ok || strings.Index(out, PamLine) > strings.Index(out, "x.so") {
+	line := PamLine("sudo")
+	out, ok := PamAdd(in, line)
+	if !ok || strings.Index(out, line) > strings.Index(out, "x.so") {
 		t.Fatal(out)
 	}
-	if again, _ := PamAdd(out); again != out {
+	if again, _ := PamAdd(out, line); again != out {
 		t.Fatal("added twice")
 	}
 	if PamRemove(out) != in {
 		t.Fatalf("not restored: %q", PamRemove(out))
 	}
-	old := strings.Replace(out, " stdout", "", 1)
-	if upgraded, _ := PamAdd(old); upgraded != out {
-		t.Fatal("old line not replaced", upgraded)
+	if changed, _ := PamAdd(out, PamLine("gdm-password")); strings.Contains(changed, "pam_exec") {
+		t.Fatal("old line not replaced", changed)
 	}
-	if _, ok := PamAdd("account include x\n"); ok {
+	if _, ok := PamAdd("account include x\n", line); ok {
 		t.Fatal("no auth rule")
+	}
+	copied, ok := PamCopy("/usr/lib/pam.d/gdm-password", in, "gdm-password")
+	if !ok || !strings.HasPrefix(copied, CopiedTag) || !strings.Contains(copied, "pam_faceunlock.so") {
+		t.Fatal(copied)
+	}
+}
+
+func TestSecret(t *testing.T) {
+	dir := t.TempDir()
+	s, _ := NewStore(dir, bytes.Repeat([]byte{7}, 32))
+	if err := s.SaveSecret(1000, []byte("hunter2")); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(s.secretPath(1000))
+	got, err := s.Secret(1000)
+	if err != nil || string(got) != "hunter2" || bytes.Contains(raw, []byte("hunter2")) {
+		t.Fatal(string(got), err)
+	}
+	os.WriteFile(s.secretPath(1001), raw, 0o600)
+	if _, err := s.Secret(1001); err == nil {
+		t.Fatal("another user's password was accepted")
+	}
+	s.SaveSecret(1000, nil)
+	if got, err := s.Secret(1000); got != nil || err != nil {
+		t.Fatal("not removed")
+	}
+}
+
+func TestBlink(t *testing.T) {
+	// An open eye has a dark spot; a closed lid is a horizontal edge.
+	face := func(open bool) []byte {
+		img := bytes.Repeat([]byte{180}, CropSize*CropSize)
+		for _, cx := range eyeX {
+			for y := eyeY - eyeHalfH; y < eyeY+eyeHalfH; y++ {
+				for x := cx - eyeHalfW; x < cx+eyeHalfW; x++ {
+					dark := open && (x-cx)*(x-cx)+(y-eyeY)*(y-eyeY) < 12
+					if dark || (!open && y > eyeY+1) {
+						img[y*CropSize+x] = 40
+					}
+				}
+			}
+		}
+		return img
+	}
+	var b Blink
+	for i, step := range []struct{ open, blinked bool }{{true, false}, {true, false}, {false, false}, {true, true}, {true, false}} {
+		if b.Add(face(step.open)) != step.blinked {
+			t.Fatal("step", i)
+		}
+	}
+	b.Reset()
+	b.Add(face(true))
+	for range maxShut + 1 {
+		b.Add(face(false))
+	}
+	if b.Add(face(true)) {
+		t.Fatal("a long closure is not a blink")
 	}
 }
 

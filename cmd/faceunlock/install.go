@@ -16,14 +16,13 @@ import (
 )
 
 const (
-	libexec   = "/usr/local/libexec/faceunlock"
-	share     = "/usr/local/share/faceunlock"
-	keyFile   = "/etc/faceunlock/key.cred"
-	unitFile  = "/etc/systemd/system/faceunlockd.service"
-	policy    = "/usr/share/polkit-1/actions/io.github.faceunlock.policy"
-	desktop   = "/usr/local/share/applications/io.github.faceunlock.desktop"
-	trayUnit  = "/etc/systemd/user/faceunlock-tray.service"
-	copiedTag = "# faceunlock-copy of "
+	libexec  = "/usr/local/libexec/faceunlock"
+	share    = "/usr/local/share/faceunlock"
+	keyFile  = "/etc/faceunlock/key.cred"
+	unitFile = "/etc/systemd/system/faceunlockd.service"
+	policy   = "/usr/share/polkit-1/actions/io.github.faceunlock.policy"
+	desktop  = "/usr/local/share/applications/io.github.faceunlock.desktop"
+	trayUnit = "/etc/systemd/user/faceunlock-tray.service"
 )
 
 var pamServices = []string{"sudo", "polkit-1", "gdm-password"}
@@ -42,6 +41,9 @@ var files = []struct {
 	{"packaging/io.github.faceunlock.policy", policy, 0o644},
 	{"packaging/io.github.faceunlock.desktop", desktop, 0o644},
 	{"packaging/faceunlock-tray.service", trayUnit, 0o644},
+	{"bin/pam_faceunlock.so", libexec + "/pam_faceunlock.so", 0o755},
+	{"packaging/faceunlock-refresh.service", "/etc/systemd/system/faceunlock-refresh.service", 0o644},
+	{"packaging/faceunlock-refresh.path", "/etc/systemd/system/faceunlock-refresh.path", 0o644},
 }
 
 const cliLink = "/usr/local/bin/faceunlock"
@@ -63,7 +65,7 @@ func pamTarget(name string) (path, text string, copied bool, err error) {
 	if errors.Is(err, fs.ErrNotExist) {
 		vendor := "/usr/lib/pam.d/" + name
 		b, err = os.ReadFile(vendor)
-		return path, copiedTag + vendor + "\n" + string(b), true, err
+		return path, core.CopiedTag + vendor + "\n" + string(b), true, err
 	}
 	return path, string(b), false, err
 }
@@ -102,6 +104,38 @@ func makeKey() error {
 	return c.Run()
 }
 
+// refresh rebuilds our copies of vendor PAM files, so system updates to them
+// are not lost. It only touches files that carry our tag.
+func refresh() error {
+	for _, name := range pamServices {
+		path, vendor := "/etc/pam.d/"+name, "/usr/lib/pam.d/"+name
+		old, err := os.ReadFile(path)
+		if err != nil || !strings.HasPrefix(string(old), core.CopiedTag) {
+			continue
+		}
+		b, err := os.ReadFile(vendor)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		text, ok := core.PamCopy(vendor, string(b), name)
+		if !ok {
+			// Better no face sign-in than a stale or broken file.
+			fmt.Println("removing", path, ": the system file has no auth rule")
+			err = os.Remove(path)
+		} else if text != string(old) {
+			fmt.Println("updating", path)
+			err = core.WriteFile(path, []byte(text), 0o644)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func install(dry bool) error {
 	src, err := source()
 	if err != nil {
@@ -114,8 +148,8 @@ func install(dry bool) error {
 	}
 	// Read and check every PAM file before anything is changed.
 	type edit struct {
-		path, text string
-		exists     bool
+		name, path, text string
+		exists           bool
 	}
 	var edits []edit
 	for _, name := range pamServices {
@@ -123,23 +157,23 @@ func install(dry bool) error {
 		if err != nil {
 			return fmt.Errorf("PAM file of %s: %w", name, err)
 		}
-		out, ok := core.PamAdd(text)
+		out, ok := core.PamAdd(text, core.PamLine(name))
 		if !ok {
 			return fmt.Errorf("no auth rule in %s, nothing was changed", path)
 		}
-		edits = append(edits, edit{path, out, !copied})
+		edits = append(edits, edit{name, path, out, !copied})
 	}
 	if dry {
 		for _, f := range files {
 			fmt.Println("copy    ", f.to)
 		}
-		fmt.Println("link    ", cliLink, "\ncreate  ", keyFile, "(if missing)\nenable   faceunlockd.service\nenable   faceunlock-tray.service for every user, start it now")
+		fmt.Println("link    ", cliLink, "\ncreate  ", keyFile, "(if missing)\nenable   faceunlockd.service\nenable   faceunlock-refresh.path and .service\nenable   faceunlock-tray.service for every user, start it now")
 		for _, e := range edits {
 			how := "add one line to"
 			if !e.exists {
 				how = "create with one added line"
 			}
-			fmt.Printf("%s %s:\n  %s\n", how, e.path, core.PamLine)
+			fmt.Printf("%s %s:\n  %s\n", how, e.path, core.PamLine(e.name))
 		}
 		return nil
 	}
@@ -165,7 +199,7 @@ func install(dry bool) error {
 	if err := makeKey(); err != nil {
 		return fmt.Errorf("key: %w", err)
 	}
-	for _, args := range [][]string{{"daemon-reload"}, {"enable", "faceunlockd.service"}, {"restart", "faceunlockd.service"}} {
+	for _, args := range [][]string{{"daemon-reload"}, {"enable", "faceunlockd.service"}, {"restart", "faceunlockd.service"}, {"enable", "faceunlock-refresh.service"}, {"enable", "--now", "faceunlock-refresh.path"}} {
 		if err := systemctl(args...); err != nil {
 			return err
 		}
@@ -208,6 +242,10 @@ func uninstall(purge bool) error {
 	if os.Geteuid() != 0 {
 		return errors.New("run with sudo")
 	}
+	// Stop rebuilding the copies before removing them.
+	if err := systemctl("disable", "--now", "faceunlock-refresh.path", "faceunlock-refresh.service"); err != nil {
+		fmt.Println("refresh was not enabled")
+	}
 	// PAM first, so nothing calls a program that is about to go.
 	for _, name := range pamServices {
 		path := "/etc/pam.d/" + name
@@ -218,7 +256,7 @@ func uninstall(purge bool) error {
 		if err != nil {
 			return err
 		}
-		if strings.HasPrefix(string(b), copiedTag) {
+		if strings.HasPrefix(string(b), core.CopiedTag) {
 			err = os.Remove(path)
 		} else if out := core.PamRemove(string(b)); out != string(b) {
 			err = core.WriteFile(path, []byte(out), 0o644)

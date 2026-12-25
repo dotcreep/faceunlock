@@ -6,9 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"faceunlock/internal/core"
+
+	"golang.org/x/sys/unix"
 )
 
 const usage = `faceunlock <command>
@@ -16,8 +21,12 @@ const usage = `faceunlock <command>
   add <name>                add your face
   delete <id>               delete one face
   test                      look once and show the score
-  on|off <place>            lock, sudo, polkit, login or all
+  on|off <place>            lock, sudo, polkit, login, blink or all
+  measure                   score whoever is in front, for 6 seconds
+  threshold <0.363-0.95>    how alike a face must be
+  keyring set|forget        open the keyring when you sign in by face
   install [--dry-run]       install the service and PAM lines (needs root)
+  refresh                   rebuild copied PAM files after a system update
   uninstall [--purge]       restore PAM and remove (--purge deletes face data)`
 
 func main() {
@@ -33,25 +42,70 @@ var errSilent = errors.New("")
 
 // pam exits 0 only for a recognised face. Anything else falls through to the
 // password. The socket is fixed here, so the environment cannot redirect it.
-func pam() error {
+//
+// With secret set, the caller is pam_faceunlock: messages are lines starting
+// "I " and a saved password a line starting "S ".
+func pam(secret bool) error {
 	if os.Getenv("PAM_TYPE") != "auth" || os.Getenv("PAM_USER") == "" {
 		return errSilent
 	}
+	say := func(text string) {
+		if secret {
+			text = "I " + text
+		}
+		fmt.Println(text)
+	}
 	ev, err := core.Call(core.DefaultSocket, core.Request{
-		Op: "auth", User: os.Getenv("PAM_USER"), Service: os.Getenv("PAM_SERVICE"), RHost: os.Getenv("PAM_RHOST"),
-	}, 7*time.Second, func(ev core.Event) {
-		// pam_exec shows these lines in the sign-in prompt.
-		if ev.Msg == "looking" && !ev.Done {
-			fmt.Println("Looking at the camera...")
+		Op: "auth", User: os.Getenv("PAM_USER"), Service: os.Getenv("PAM_SERVICE"), RHost: os.Getenv("PAM_RHOST"), Want: secret,
+	}, 10*time.Second, func(ev core.Event) {
+		switch {
+		case ev.Done:
+		case ev.Msg == "looking":
+			say("Looking at the camera...")
+		case ev.Msg == "looking-blink":
+			say("Looking at the camera, blink once...")
 		}
 	})
 	if err != nil || !ev.OK {
 		if ev.Attempt != nil {
-			fmt.Println("Face not recognised, use your password")
+			say("Face not recognised, use your password")
 		}
 		return errSilent
 	}
+	if secret && len(ev.Secret) > 0 {
+		os.Stdout.Write(append(append([]byte("S "), ev.Secret...), '\n'))
+		clear(ev.Secret)
+	}
 	return nil
+}
+
+// hidden reads one line from the terminal without showing it.
+func hidden(prompt string) ([]byte, error) {
+	old, err := unix.IoctlGetTermios(0, unix.TCGETS)
+	if err != nil {
+		return nil, errors.New("run this in a terminal")
+	}
+	quiet := *old
+	quiet.Lflag &^= unix.ECHO
+	quiet.Lflag |= unix.ICANON | unix.ISIG
+	if err := unix.IoctlSetTermios(0, unix.TCSETS, &quiet); err != nil {
+		return nil, err
+	}
+	defer func() {
+		unix.IoctlSetTermios(0, unix.TCSETS, old)
+		fmt.Println()
+	}()
+	fmt.Print(prompt)
+	buf := make([]byte, 600)
+	n, err := os.Stdin.Read(buf)
+	if err != nil {
+		return nil, err
+	}
+	return []byte(strings.TrimSuffix(string(buf[:n]), "\n")), nil
+}
+
+func summary(c *core.Config) string {
+	return fmt.Sprintf("lock=%t sudo=%t polkit=%t login=%t blink=%t threshold=%.2f", c.Lock, c.Sudo, c.Polkit, c.Login, c.Blink, c.Threshold)
 }
 
 func run(args []string) error {
@@ -76,13 +130,30 @@ func run(args []string) error {
 		}
 		return ev, err
 	}
+	say := func(req core.Request) error {
+		ev, err := call(req, nil)
+		if err != nil {
+			return err
+		}
+		if ev.Msg != "" {
+			fmt.Println(ev.Msg)
+		}
+		if ev.Config != nil {
+			fmt.Println(summary(ev.Config))
+		}
+		return nil
+	}
 	switch cmd {
 	case "pam":
-		return pam()
+		return pam(false)
+	case "pam-secret":
+		return pam(true)
 	case "tray":
 		return tray()
 	case "install":
 		return install(arg() == "--dry-run")
+	case "refresh":
+		return refresh()
 	case "uninstall":
 		return uninstall(arg() == "--purge")
 	case "status":
@@ -90,8 +161,7 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		c := ev.Config
-		fmt.Printf("camera   %s\nplaces   lock=%t sudo=%t polkit=%t login=%t  threshold=%.2f\n", ev.Camera, c.Lock, c.Sudo, c.Polkit, c.Login, c.Threshold)
+		fmt.Printf("camera   %s\nplaces   %s\nkeyring  password saved: %t\n", ev.Camera, summary(ev.Config), ev.Keyring)
 		for _, f := range ev.Faces {
 			fmt.Printf("face     %s  %s  added %s\n", f.ID, f.Name, f.Added.Format("2006-01-02"))
 		}
@@ -101,23 +171,16 @@ func run(args []string) error {
 		return nil
 	case "add":
 		shown := ""
-		ev, err := call(core.Request{Op: "enroll", Name: arg()}, func(ev core.Event) {
+		return say2(call(core.Request{Op: "enroll", Name: arg()}, func(ev core.Event) {
 			if !ev.Done && ev.Msg != shown {
 				shown = ev.Msg
 				fmt.Println(ev.Msg)
 			}
-		})
-		if err == nil {
-			fmt.Println(ev.Msg)
-		}
-		return err
+		}))
 	case "delete":
-		ev, err := call(core.Request{Op: "delete", ID: arg()}, nil)
-		if err == nil {
-			fmt.Println(ev.Msg)
-		}
-		return err
+		return say(core.Request{Op: "delete", ID: arg()})
 	case "test":
+		fmt.Println("Look at the camera. Blink once if the blink check is on.")
 		ev, err := call(core.Request{Op: "test"}, nil)
 		if err != nil {
 			return err
@@ -129,12 +192,60 @@ func run(args []string) error {
 		}
 		return nil
 	case "on", "off":
-		ev, err := call(core.Request{Op: "set", Place: arg(), On: cmd == "on"}, nil)
-		if err == nil {
-			c := ev.Config
-			fmt.Printf("lock=%t sudo=%t polkit=%t login=%t\n", c.Lock, c.Sudo, c.Polkit, c.Login)
+		return say(core.Request{Op: "set", Place: arg(), On: cmd == "on"})
+	case "measure":
+		fmt.Println("Look at the camera for 6 seconds...")
+		ev, err := call(core.Request{Op: "measure"}, nil)
+		if err != nil {
+			return err
 		}
-		return err
+		s := ev.Scores
+		if len(s) == 0 {
+			return errors.New("no face seen")
+		}
+		slices.Sort(s)
+		over := 0
+		for _, v := range s {
+			if v >= ev.Config.Threshold {
+				over++
+			}
+		}
+		fmt.Printf("frames=%d lowest=%.2f middle=%.2f highest=%.2f\n%d of %d reach the threshold %.2f\n",
+			len(s), s[0], s[len(s)/2], s[len(s)-1], over, len(s), ev.Config.Threshold)
+		return nil
+	case "threshold":
+		v, err := strconv.ParseFloat(arg(), 64)
+		if err != nil {
+			return errors.New("give a number, such as 0.55")
+		}
+		return say(core.Request{Op: "threshold", Value: v})
+	case "keyring":
+		switch arg() {
+		case "forget":
+			return say(core.Request{Op: "secret-forget"})
+		case "set":
+			fmt.Println("Your login password is saved encrypted, so signing in by face can open the keyring.\nAnyone with root on this laptop could read it back.")
+			first, err := hidden("Login password: ")
+			if err != nil {
+				return err
+			}
+			again, err := hidden("Again: ")
+			if err != nil {
+				return err
+			}
+			if string(first) != string(again) {
+				return errors.New("the two do not match, nothing saved")
+			}
+			return say(core.Request{Op: "secret-set", Secret: first})
+		}
+		return errors.New("use: faceunlock keyring set, or keyring forget")
 	}
 	return errors.New(usage)
+}
+
+func say2(ev core.Event, err error) error {
+	if err == nil {
+		fmt.Println(ev.Msg)
+	}
+	return err
 }

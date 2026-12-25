@@ -115,6 +115,7 @@ func (w *window) refresh() {
 		}
 		w.faces(ev.Faces)
 		w.places(*ev.Config, len(ev.Faces) > 0)
+		w.keyring(ev.Keyring, len(ev.Faces) > 0)
 		w.attempts(ev.Attempts)
 	})
 }
@@ -200,14 +201,16 @@ func (w *window) places(c core.Config, haveFace bool) {
 		{"lock", "Lock screen", ""},
 		{"sudo", "sudo in the terminal", ""},
 		{"polkit", "Admin dialogs", ""},
-		{"login", "Sign in after boot", "Your keyring will still ask for the password"},
+		{"login", "Sign in after boot", "Save your password below to open the keyring too"},
+		{"blink", "Require a blink", "So that a printed photo is not enough"},
 	} {
 		s := adw.NewSwitchRow()
 		s.SetTitle(p.title)
 		s.SetSubtitle(p.note)
-		s.SetActive(c.Enabled(p.key))
+		on := c.Enabled(p.key) || (p.key == "blink" && c.Blink)
+		s.SetActive(on)
 		// Turning off stays possible without a face.
-		s.SetSensitive(haveFace || c.Enabled(p.key))
+		s.SetSensitive(haveFace || on)
 		s.NotifyProperty("active", func() {
 			w.call(core.Request{Op: "set", Place: p.key, On: s.Active()}, nil, func(_ core.Event, err error) {
 				if err != nil {
@@ -220,9 +223,33 @@ func (w *window) places(c core.Config, haveFace bool) {
 	}
 }
 
+func (w *window) keyring(saved, haveFace bool) {
+	g := w.group("Keyring at sign in", "Your login password is saved encrypted, so signing in by face can open the keyring. Anyone with root on this laptop could read it back.")
+	if saved {
+		r := row("Password saved", "Save it again after you change your password")
+		r.AddSuffix(button("Forget", func() { w.call(core.Request{Op: "secret-forget"}, nil, w.report) }))
+		g.Add(r)
+	}
+	entry := adw.NewPasswordEntryRow()
+	entry.SetTitle("Login password")
+	save := func() {
+		if entry.Text() == "" {
+			return
+		}
+		secret := []byte(entry.Text())
+		entry.SetText("")
+		w.call(core.Request{Op: "secret-set", Secret: secret}, nil, w.report)
+	}
+	entry.ConnectEntryActivated(save)
+	entry.AddSuffix(button("Save", save))
+	entry.SetSensitive(haveFace)
+	g.Add(entry)
+}
+
 func (w *window) attempts(list []core.Attempt) {
 	g := w.group("Recent attempts", "")
 	test := button("Test recognition", func() {
+		w.say("Look at the camera and blink once")
 		w.call(core.Request{Op: "test"}, nil, func(ev core.Event, err error) {
 			switch {
 			case err != nil:

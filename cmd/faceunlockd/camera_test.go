@@ -36,7 +36,7 @@ func TestAddThenRecognise(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := s.recognise(uid, "test", core.DefaultThreshold, nil)
+	a := s.recognise(uid, "test", core.Config{Threshold: core.DefaultThreshold}, nil)
 	t.Logf("add: %s (%d preview frames); look: ok=%t score=%.2f in %d ms %s", ev.Msg, frames, a.OK, a.Score, a.Millis, a.Reason)
 	if !a.OK {
 		t.Fatal("own face not recognised")

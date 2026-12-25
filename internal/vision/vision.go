@@ -108,6 +108,7 @@ func (c *Camera) Close() { c.cap.Close() }
 type Frame struct {
 	JPEG []byte
 	Shot []float32
+	Crop []byte // aligned grey face, for blink detection
 }
 
 // ErrDark means the infrared light is off or the shutter is closed.
@@ -164,5 +165,9 @@ func (e *Engine) look(raw gocv.Mat, preview bool) (Frame, error) {
 		return out, err
 	}
 	out.Shot = append([]float32(nil), data...)
+	grey := gocv.NewMat()
+	defer grey.Close()
+	gocv.CvtColor(aligned, &grey, gocv.ColorBGRToGray)
+	out.Crop = grey.ToBytes()
 	return out, nil
 }

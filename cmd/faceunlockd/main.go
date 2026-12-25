@@ -24,6 +24,11 @@ import (
 
 const (
 	authTime    = 4 * time.Second
+	blinkTime   = 7 * time.Second // time to notice the message and blink
+	measureTime = 6 * time.Second
+	// A half-closed eye scores a little lower than an open one.
+	blinkMargin = 0.15
+	noBlink     = "no blink seen"
 	enrollTime  = 60 * time.Second
 	shotsWanted = 12
 	maxFaces    = 5
@@ -181,9 +186,22 @@ func (s *server) handle(p peer, req core.Request, send func(core.Event) error) (
 	case "auth":
 		return s.auth(p, uid, req, send)
 	case "test":
-		a := s.recognise(uid, "test", s.config().Threshold, nil)
+		cfg := s.config()
+		a := s.recognise(uid, "test", cfg, nil)
 		s.record(a)
 		return core.Event{OK: a.OK, Msg: a.Reason, Attempt: &a}, nil
+	case "measure":
+		return s.measure(uid)
+	case "threshold":
+		if err := authorize(p, "io.github.faceunlock.settings"); err != nil {
+			return core.Event{}, err
+		}
+		return s.threshold(req.Value)
+	case "secret-set", "secret-forget":
+		if err := authorize(p, "io.github.faceunlock.faces"); err != nil {
+			return core.Event{}, err
+		}
+		return s.secret(uid, req)
 	case "enroll":
 		if err := authorize(p, "io.github.faceunlock.faces"); err != nil {
 			return core.Event{}, err
@@ -206,13 +224,13 @@ func (s *server) handle(p peer, req core.Request, send func(core.Event) error) (
 func (s *server) config() core.Config {
 	s.data.Lock()
 	defer s.data.Unlock()
-	c := core.Config{Threshold: core.DefaultThreshold}
+	c := core.DefaultConfig()
 	if b, err := os.ReadFile(filepath.Join(s.stateDir, "config.json")); err == nil {
 		if json.Unmarshal(b, &c) != nil {
-			return core.Config{Threshold: core.DefaultThreshold} // broken file: all off
+			return core.DefaultConfig() // broken file: all off
 		}
 	}
-	if c.Threshold < 0.363 || c.Threshold > 0.95 {
+	if c.Threshold < core.MinThreshold || c.Threshold > core.MaxThreshold {
 		c.Threshold = core.DefaultThreshold
 	}
 	return c
@@ -223,6 +241,19 @@ func (s *server) set(place string, on bool) (core.Event, error) {
 	if err := c.Set(place, on); err != nil {
 		return core.Event{}, err
 	}
+	return s.saveConfig(c)
+}
+
+func (s *server) threshold(v float64) (core.Event, error) {
+	if v < core.MinThreshold || v > core.MaxThreshold {
+		return core.Event{}, fmt.Errorf("threshold must be between %.3f and %.2f", core.MinThreshold, core.MaxThreshold)
+	}
+	c := s.config()
+	c.Threshold = v
+	return s.saveConfig(c)
+}
+
+func (s *server) saveConfig(c core.Config) (core.Event, error) {
 	b, err := json.Marshal(c)
 	if err != nil {
 		return core.Event{}, err
@@ -280,6 +311,10 @@ func (s *server) status(uid uint32) (core.Event, error) {
 	}
 	s.data.Lock()
 	defer s.data.Unlock()
+	if secret, err := s.store.Secret(uid); err == nil && secret != nil {
+		ev.Keyring = true
+		clear(secret)
+	}
 	for _, a := range s.attempts() {
 		if a.User == name && len(ev.Attempts) < 10 {
 			ev.Attempts = append(ev.Attempts, a)
@@ -317,18 +352,89 @@ func (s *server) auth(p peer, uid uint32, req core.Request, send func(core.Event
 	case s.blocked(uid):
 		return core.Event{}, errors.New("too many failed looks, use the password")
 	}
-	a := s.recognise(uid, place, cfg.Threshold, func() { send(core.Event{Msg: "looking"}) })
-	if a.Reason == "" && !a.OK {
+	looking := "looking"
+	if cfg.Blink {
+		looking = "looking-blink"
+	}
+	a := s.recognise(uid, place, cfg, func() { send(core.Event{Msg: looking}) })
+	if !a.OK && (a.Reason == "" || a.Reason == noBlink) {
 		s.data.Lock()
 		s.fails[uid] = append(s.fails[uid], time.Now())
 		s.data.Unlock()
 	}
 	s.record(a)
-	return core.Event{OK: a.OK, Msg: a.Reason, Attempt: &a}, nil
+	ev := core.Event{OK: a.OK, Msg: a.Reason, Attempt: &a}
+	// The password leaves the service only for root, and only to sign in after
+	// boot, when the keyring is still shut.
+	if a.OK && req.Want && p.uid == 0 && place == "login" {
+		s.data.Lock()
+		defer s.data.Unlock()
+		if ev.Secret, err = s.store.Secret(uid); err != nil {
+			log.Print(err)
+		}
+	}
+	return ev, nil
 }
 
-// recognise needs two matching frames. Reason stays empty for a plain mismatch.
-func (s *server) recognise(uid uint32, place string, threshold float64, started func()) (a core.Attempt) {
+func (s *server) secret(uid uint32, req core.Request) (core.Event, error) {
+	s.data.Lock()
+	defer s.data.Unlock()
+	if req.Op == "secret-forget" {
+		return core.Event{OK: true, Msg: "Saved password removed"}, s.store.SaveSecret(uid, nil)
+	}
+	if len(req.Secret) == 0 || len(req.Secret) > 512 {
+		return core.Event{}, errors.New("password must have 1 to 512 bytes")
+	}
+	faces, err := s.store.Load(uid)
+	if err != nil {
+		return core.Event{}, err
+	}
+	if len(faces) == 0 {
+		return core.Event{}, errors.New("add a face first")
+	}
+	defer clear(req.Secret)
+	return core.Event{OK: true, Msg: "Password saved, encrypted"}, s.store.SaveSecret(uid, req.Secret)
+}
+
+// measure reports how alike whoever sits in front is to the saved faces, to
+// choose a threshold. It signs nobody in.
+func (s *server) measure(uid uint32) (core.Event, error) {
+	faces, err := s.faces(uid)
+	if err != nil {
+		return core.Event{}, err
+	}
+	if len(faces) == 0 {
+		return core.Event{}, errors.New("no face added yet")
+	}
+	if !s.camera.TryLock() {
+		return core.Event{}, errors.New("camera is busy")
+	}
+	defer s.camera.Unlock()
+	cam, err := openIR()
+	if err != nil {
+		return core.Event{}, err
+	}
+	defer cam.Close()
+	end := s.begin(uid, "test")
+	defer end(true)
+	ev := core.Event{OK: true}
+	for start := time.Now(); time.Since(start) < measureTime; {
+		f, err := s.engine.Next(cam, false)
+		if err != nil {
+			return core.Event{}, err
+		}
+		if f.Shot != nil {
+			ev.Scores = append(ev.Scores, core.Best(faces, f.Shot))
+		}
+	}
+	c := s.config()
+	ev.Config = &c
+	return ev, nil
+}
+
+// recognise needs two matching frames, and a blink if that is on. Reason stays
+// empty for a plain mismatch.
+func (s *server) recognise(uid uint32, place string, cfg core.Config, started func()) (a core.Attempt) {
 	start := time.Now()
 	a = core.Attempt{When: start, Place: place}
 	if u, err := user.LookupId(strconv.Itoa(int(uid))); err == nil {
@@ -360,26 +466,44 @@ func (s *server) recognise(uid uint32, place string, threshold float64, started 
 	if started != nil {
 		started()
 	}
-	matches := 0
-	for time.Since(start) < authTime {
+	limit := authTime
+	if cfg.Blink {
+		limit = blinkTime
+	}
+	var blink core.Blink
+	matches, matched, blinked := 0, false, !cfg.Blink
+	for time.Since(start) < limit {
 		f, err := s.engine.Next(cam, false)
 		if err != nil {
 			a.Reason = err.Error()
 			return
 		}
 		if f.Shot == nil {
+			matches = 0
+			blink.Reset()
 			continue
 		}
 		score := core.Best(faces, f.Shot)
 		a.Score = max(a.Score, score)
-		if score < threshold {
-			matches = 0
-			continue
+		// The blink must be of the same face, not of someone beside a photo.
+		if score < cfg.Threshold-blinkMargin {
+			matched, blinked = false, !cfg.Blink
+			blink.Reset()
+		} else if cfg.Blink && blink.Add(f.Crop) {
+			blinked = true
 		}
-		if matches++; matches == 2 {
+		if score < cfg.Threshold {
+			matches = 0
+		} else if matches++; matches == 2 {
+			matched = true
+		}
+		if matched && blinked {
 			a.OK = true
 			return
 		}
+	}
+	if matched {
+		a.Reason = noBlink
 	}
 	return
 }
@@ -461,7 +585,13 @@ func (s *server) delete(uid uint32, id string) (core.Event, error) {
 	}
 	for i, f := range faces {
 		if f.ID == id {
-			return core.Event{OK: true, Msg: "Face deleted"}, s.store.Save(uid, append(faces[:i], faces[i+1:]...))
+			rest := append(faces[:i], faces[i+1:]...)
+			if len(rest) == 0 {
+				if err := s.store.SaveSecret(uid, nil); err != nil {
+					return core.Event{}, err
+				}
+			}
+			return core.Event{OK: true, Msg: "Face deleted"}, s.store.Save(uid, rest)
 		}
 	}
 	return core.Event{}, errors.New("no face with that id")
