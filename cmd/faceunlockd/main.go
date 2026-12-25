@@ -304,6 +304,7 @@ func (s *server) status(uid uint32) (core.Event, error) {
 		ev.OK, ev.Msg = false, err.Error()
 	} else {
 		ev.Camera = fmt.Sprintf("/dev/video%d", n)
+		ev.Light = vision.HasEmitter(n)
 	}
 	name := ""
 	if u, err := user.LookupId(strconv.Itoa(int(uid))); err == nil {
@@ -410,7 +411,7 @@ func (s *server) measure(uid uint32) (core.Event, error) {
 		return core.Event{}, errors.New("camera is busy")
 	}
 	defer s.camera.Unlock()
-	cam, err := openIR()
+	cam, err := openIR(s.config().Emitter)
 	if err != nil {
 		return core.Event{}, err
 	}
@@ -455,7 +456,7 @@ func (s *server) recognise(uid uint32, place string, cfg core.Config, started fu
 		return
 	}
 	defer s.camera.Unlock()
-	cam, err := openIR()
+	cam, err := openIR(cfg.Emitter)
 	if err != nil {
 		a.Reason = err.Error()
 		return
@@ -508,10 +509,17 @@ func (s *server) recognise(uid uint32, place string, cfg core.Config, started fu
 	return
 }
 
-func openIR() (*vision.Camera, error) {
+// openIR turns the light on first when asked: the camera forgets the setting
+// after power loss, so this is done on every look.
+func openIR(light bool) (*vision.Camera, error) {
 	n, err := vision.FindIR()
 	if err != nil {
 		return nil, err
+	}
+	if light {
+		if err := vision.EnableEmitter(n); err != nil && !errors.Is(err, vision.ErrNoEmitter) {
+			log.Print("infrared light: ", err) // the picture may still be lit
+		}
 	}
 	return vision.OpenCamera(n)
 }
@@ -534,7 +542,7 @@ func (s *server) enroll(uid uint32, name string, send func(core.Event) error) (r
 		return core.Event{}, errors.New("camera is busy")
 	}
 	defer s.camera.Unlock()
-	cam, err := openIR()
+	cam, err := openIR(s.config().Emitter)
 	if err != nil {
 		return core.Event{}, err
 	}

@@ -28,11 +28,12 @@ type Config struct {
 	Polkit    bool    `json:"polkit"`
 	Login     bool    `json:"login"`
 	Threshold float64 `json:"threshold"`
-	Blink     bool    `json:"blink"` // sign in only after a blink
+	Blink     bool    `json:"blink"`   // sign in only after a blink
+	Emitter   bool    `json:"emitter"` // turn the infrared light on before looking
 }
 
-// DefaultConfig has every place off and the blink check on.
-func DefaultConfig() Config { return Config{Threshold: DefaultThreshold, Blink: true} }
+// DefaultConfig has every place off, and the blink check and light setup on.
+func DefaultConfig() Config { return Config{Threshold: DefaultThreshold, Blink: true, Emitter: true} }
 
 // The lowest threshold is the one OpenCV documents for SFace.
 const MinThreshold, MaxThreshold = 0.363, 0.95
@@ -41,7 +42,7 @@ const MinThreshold, MaxThreshold = 0.363, 0.95
 // colour photos, because it has not been tuned for infrared.
 const DefaultThreshold = 0.5
 
-// Set switches one place, or the blink check, on or off. "all" means every place.
+// Set switches one place, the blink check or the light setup on or off. "all" means every place.
 func (c *Config) Set(place string, on bool) error {
 	switch place {
 	case "lock":
@@ -54,10 +55,12 @@ func (c *Config) Set(place string, on bool) error {
 		c.Login = on
 	case "blink":
 		c.Blink = on
+	case "emitter":
+		c.Emitter = on
 	case "all":
 		c.Lock, c.Sudo, c.Polkit, c.Login = on, on, on, on
 	default:
-		return errors.New("unknown place " + place + ": use lock, sudo, polkit, login, blink or all")
+		return errors.New("unknown place " + place + ": use lock, sudo, polkit, login, blink, emitter or all")
 	}
 	return nil
 }
@@ -123,6 +126,7 @@ type Event struct {
 	Scores   []float64 `json:"scores,omitempty"`  // measure
 	Secret   []byte    `json:"secret,omitempty"`  // only ever sent to root
 	Keyring  bool      `json:"keyring,omitempty"` // status: a password is saved
+	Light    bool      `json:"light,omitempty"`   // status: the service can turn the infrared light on
 	Busy     bool      `json:"busy,omitempty"`    // watch: the camera is on
 	Place    string    `json:"place,omitempty"`   // watch: what it is used for
 }

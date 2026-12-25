@@ -112,7 +112,7 @@ type Frame struct {
 }
 
 // ErrDark means the infrared light is off or the shutter is closed.
-var ErrDark = errors.New("infrared picture is black: open the camera shutter")
+var ErrDark = errors.New("infrared picture is black: check the camera shutter and infrared light")
 
 // Next reads until a lit frame arrives and looks for one face in it.
 func (e *Engine) Next(c *Camera, preview bool) (Frame, error) {
@@ -171,3 +171,6 @@ func (e *Engine) look(raw gocv.Mat, preview bool) (Frame, error) {
 	out.Crop = grey.ToBytes()
 	return out, nil
 }
+
+// newFrame is for tests that read the camera directly.
+func newFrame() gocv.Mat { return gocv.NewMat() }

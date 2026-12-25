@@ -21,7 +21,7 @@ const usage = `faceunlock <command>
   add <name>                add your face
   delete <id>               delete one face
   test                      look once and show the score
-  on|off <place>            lock, sudo, polkit, login, blink or all
+  on|off <place>            lock, sudo, polkit, login, blink, emitter or all
   measure                   score whoever is in front, for 6 seconds
   threshold <0.363-0.95>    how alike a face must be
   keyring set|forget        open the keyring when you sign in by face
@@ -105,7 +105,7 @@ func hidden(prompt string) ([]byte, error) {
 }
 
 func summary(c *core.Config) string {
-	return fmt.Sprintf("lock=%t sudo=%t polkit=%t login=%t blink=%t threshold=%.2f", c.Lock, c.Sudo, c.Polkit, c.Login, c.Blink, c.Threshold)
+	return fmt.Sprintf("lock=%t sudo=%t polkit=%t login=%t blink=%t emitter=%t threshold=%.2f", c.Lock, c.Sudo, c.Polkit, c.Login, c.Blink, c.Emitter, c.Threshold)
 }
 
 func run(args []string) error {
@@ -161,7 +161,7 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("camera   %s\nplaces   %s\nkeyring  password saved: %t\n", ev.Camera, summary(ev.Config), ev.Keyring)
+		fmt.Printf("camera   %s\nlight    can be set up automatically: %t\nplaces   %s\nkeyring  password saved: %t\n", ev.Camera, ev.Light, summary(ev.Config), ev.Keyring)
 		for _, f := range ev.Faces {
 			fmt.Printf("face     %s  %s  added %s\n", f.ID, f.Name, f.Added.Format("2006-01-02"))
 		}

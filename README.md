@@ -9,6 +9,7 @@ Face sign-in for Linux with an infrared camera: unlock the GNOME lock screen, si
 - Lock screen, sign-in after boot, `sudo` and polkit dialogs, each switched on or off separately
 - Your password always works: the face check can only add a way in, never remove one
 - Blink check, so that a printed photo is not enough
+- Turns on the infrared light of Windows Hello cameras itself, with no extra tool
 - Optionally opens the GNOME keyring when you sign in by face
 - Face data encrypted by default; no pictures are stored
 - Settings app built with GTK 4 and libadwaita
@@ -49,7 +50,7 @@ faceunlock status                 camera, faces, switches, recent attempts
 faceunlock add <name>             add your face
 faceunlock delete <id>            delete one face
 faceunlock test                   look once and show the score
-faceunlock on|off <place>         lock, sudo, polkit, login, blink or all
+faceunlock on|off <place>         lock, sudo, polkit, login, blink, emitter or all
 faceunlock measure                score whoever is in front, for 6 seconds
 faceunlock threshold <value>      how alike a face must be (default 0.50)
 faceunlock keyring set|forget     open the keyring when you sign in by face
@@ -66,6 +67,12 @@ faceunlock keyring set|forget     open the keyring when you sign in by face
 | `pam_faceunlock.so` | Small PAM module for GDM, which can hand a saved password on to the keyring |
 
 PAM calls the helper, which asks the service over a Unix socket. The service checks the caller, detects the face with [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet), compares it with [SFace](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface) through OpenCV, and needs two matching frames and a blink. A blink is seen when both eyes stop looking like they did a moment before, and then return.
+
+## Infrared light
+
+Many laptop cameras keep their infrared light off until the host asks for it, so Linux sees black pictures. Before every look the service sets the control Microsoft documents for this (`MSXU_CONTROL_FACE_AUTHENTICATION`), only to a value the camera reports as supported. Nothing else is written, and `faceunlock off emitter` turns this off.
+
+If `faceunlock status` says the light cannot be set up automatically and the picture stays black, your camera uses a vendor-specific control. [linux-enable-ir-emitter](https://github.com/EmixamPP/linux-enable-ir-emitter) can search for it; read its warnings first.
 
 ## Keyring
 

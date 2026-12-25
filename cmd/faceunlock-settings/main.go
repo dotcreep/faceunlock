@@ -113,11 +113,33 @@ func (w *window) refresh() {
 		} else {
 			state.Add(row("Ready", "Infrared camera "+ev.Camera))
 		}
+		w.light(state, ev.Config.Emitter, ev.Light)
 		w.faces(ev.Faces)
 		w.places(*ev.Config, len(ev.Faces) > 0)
 		w.keyring(ev.Keyring, len(ev.Faces) > 0)
 		w.attempts(ev.Attempts)
 	})
+}
+
+// light is the switch for turning the infrared light on before each look.
+func (w *window) light(g *adw.PreferencesGroup, on, supported bool) {
+	if !supported {
+		g.Add(row("Infrared light", "This camera has no standard control. If the picture stays black, see the README."))
+		return
+	}
+	s := adw.NewSwitchRow()
+	s.SetTitle("Turn on the infrared light")
+	s.SetSubtitle("Needed by many cameras made for Windows Hello")
+	s.SetActive(on)
+	s.NotifyProperty("active", func() {
+		w.call(core.Request{Op: "set", Place: "emitter", On: s.Active()}, nil, func(_ core.Event, err error) {
+			if err != nil {
+				w.say(err.Error())
+			}
+			w.refresh()
+		})
+	})
+	g.Add(s)
 }
 
 func (w *window) faces(faces []core.Face) {
