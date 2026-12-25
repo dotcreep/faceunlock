@@ -21,7 +21,7 @@ const usage = `faceunlock <command>
   add <name>                add your face
   delete <id>               delete one face
   test                      look once and show the score
-  on|off <place>            lock, sudo, polkit, login, blink, emitter or all
+  on|off <place>            lock, sudo, polkit, login, blink, motion, emitter or all
   measure                   score whoever is in front, for 6 seconds
   threshold <0.363-0.95>    how alike a face must be
   keyring set|forget        open the keyring when you sign in by face
@@ -64,6 +64,8 @@ func pam(secret bool) error {
 			say("Looking at the camera...")
 		case ev.Msg == "looking-blink":
 			say("Looking at the camera, blink once...")
+		case ev.Msg == "looking-move":
+			say("Looking at the camera, blink or turn your head a little...")
 		}
 	})
 	if err != nil || !ev.OK {
@@ -105,7 +107,7 @@ func hidden(prompt string) ([]byte, error) {
 }
 
 func summary(c *core.Config) string {
-	return fmt.Sprintf("lock=%t sudo=%t polkit=%t login=%t blink=%t emitter=%t threshold=%.2f", c.Lock, c.Sudo, c.Polkit, c.Login, c.Blink, c.Emitter, c.Threshold)
+	return fmt.Sprintf("lock=%t sudo=%t polkit=%t login=%t blink=%t motion=%t emitter=%t threshold=%.2f", c.Lock, c.Sudo, c.Polkit, c.Login, c.Blink, c.Motion, c.Emitter, c.Threshold)
 }
 
 func run(args []string) error {
@@ -180,7 +182,7 @@ func run(args []string) error {
 	case "delete":
 		return say(core.Request{Op: "delete", ID: arg()})
 	case "test":
-		fmt.Println("Look at the camera. Blink once if the blink check is on.")
+		fmt.Println("Look at the camera, then blink or turn your head a little.")
 		ev, err := call(core.Request{Op: "test"}, nil)
 		if err != nil {
 			return err

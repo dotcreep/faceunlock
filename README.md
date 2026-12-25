@@ -8,7 +8,7 @@ Face sign-in for Linux with an infrared camera: unlock the GNOME lock screen, si
 
 - Lock screen, sign-in after boot, `sudo` and polkit dialogs, each switched on or off separately
 - Your password always works: the face check can only add a way in, never remove one
-- Blink check, so that a printed photo is not enough
+- Liveness check: a blink or a small head turn, so that a printed photo is not enough
 - Turns on the infrared light of Windows Hello cameras itself, with no extra tool
 - Optionally opens the GNOME keyring when you sign in by face
 - Face data encrypted by default; no pictures are stored
@@ -50,7 +50,7 @@ faceunlock status                 camera, faces, switches, recent attempts
 faceunlock add <name>             add your face
 faceunlock delete <id>            delete one face
 faceunlock test                   look once and show the score
-faceunlock on|off <place>         lock, sudo, polkit, login, blink, emitter or all
+faceunlock on|off <place>         lock, sudo, polkit, login, blink, motion, emitter or all
 faceunlock measure                score whoever is in front, for 6 seconds
 faceunlock threshold <value>      how alike a face must be (default 0.50)
 faceunlock keyring set|forget     open the keyring when you sign in by face
@@ -66,7 +66,12 @@ faceunlock keyring set|forget     open the keyring when you sign in by face
 | `faceunlock tray` | Per-user service that shows when the camera is on |
 | `pam_faceunlock.so` | Small PAM module for GDM, which can hand a saved password on to the keyring |
 
-PAM calls the helper, which asks the service over a Unix socket. The service checks the caller, detects the face with [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet), compares it with [SFace](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface) through OpenCV, and needs two matching frames and a blink. A blink is seen when both eyes stop looking like they did a moment before, and then return.
+PAM calls the helper, which asks the service over a Unix socket. The service checks the caller, detects the face with [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet), compares it with [SFace](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface) through OpenCV, and needs two matching frames and a sign of life:
+
+- **A blink:** both eyes stop looking like they did a moment before, and then return.
+- **A head turn:** the eyes and mouth corners are nearly flat, so they predict where the nose of a flat picture would be after any move or tilt. A real nose sticks out and leaves that place when the head turns about 15 degrees.
+
+`faceunlock off motion` asks for a blink only. `faceunlock off blink` drops the check.
 
 ## Infrared light
 
@@ -97,7 +102,7 @@ faceunlock threshold 0.6
 
 Know the limits:
 
-- **This is weaker than a strong password, Face ID or Windows Hello.** There is no depth sensing. The blink check stops a still photo, but a printed face with the eyes cut out, held over a real person, could pass it.
+- **This is weaker than a strong password, Face ID or Windows Hello.** There is no depth sensing. The liveness check stops a flat photo, but a printed face with the eyes cut out held over a real person, or a print bent into a curve or a mask, could pass it. `faceunlock off motion` removes the head turn, which is the easier of the two to fool with a bent print.
 - The default threshold (0.50) has not been evaluated against a large set of faces. Measure it with the people around you.
 - The installer creates `/etc/pam.d/polkit-1` and `/etc/pam.d/gdm-password` from the vendor files. They are rebuilt automatically when a system update changes the originals; edits you make to these two copies are overwritten.
 - If GDM sign-in ever misbehaves, switch to a text console (Ctrl+Alt+F3), sign in with your password and run `sudo faceunlock uninstall`.

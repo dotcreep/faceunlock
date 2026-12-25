@@ -12,6 +12,8 @@ import (
 	"strings"
 	"unsafe"
 
+	"faceunlock/internal/core"
+
 	"gocv.io/x/gocv"
 	"golang.org/x/sys/unix"
 )
@@ -106,9 +108,10 @@ func (c *Camera) Close() { c.cap.Close() }
 
 // Frame is one lit picture. Shot is nil when no usable face is in it.
 type Frame struct {
-	JPEG []byte
-	Shot []float32
-	Crop []byte // aligned grey face, for blink detection
+	JPEG  []byte
+	Shot  []float32
+	Crop  []byte      // aligned grey face, for blink detection
+	Marks core.Points // landmarks, for head turn detection
 }
 
 // ErrDark means the infrared light is off or the shutter is closed.
@@ -165,6 +168,10 @@ func (e *Engine) look(raw gocv.Mat, preview bool) (Frame, error) {
 		return out, err
 	}
 	out.Shot = append([]float32(nil), data...)
+	// The detector gives the box, then x and y of each landmark.
+	for i := range out.Marks {
+		out.Marks[i] = [2]float64{float64(faces.GetFloatAt(0, 4+2*i)), float64(faces.GetFloatAt(0, 5+2*i))}
+	}
 	grey := gocv.NewMat()
 	defer grey.Close()
 	gocv.CvtColor(aligned, &grey, gocv.ColorBGRToGray)

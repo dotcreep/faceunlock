@@ -28,12 +28,15 @@ type Config struct {
 	Polkit    bool    `json:"polkit"`
 	Login     bool    `json:"login"`
 	Threshold float64 `json:"threshold"`
-	Blink     bool    `json:"blink"`   // sign in only after a blink
+	Blink     bool    `json:"blink"`   // sign in only after a sign of life
+	Motion    bool    `json:"motion"`  // a small head turn counts too, not only a blink
 	Emitter   bool    `json:"emitter"` // turn the infrared light on before looking
 }
 
 // DefaultConfig has every place off, and the blink check and light setup on.
-func DefaultConfig() Config { return Config{Threshold: DefaultThreshold, Blink: true, Emitter: true} }
+func DefaultConfig() Config {
+	return Config{Threshold: DefaultThreshold, Blink: true, Motion: true, Emitter: true}
+}
 
 // The lowest threshold is the one OpenCV documents for SFace.
 const MinThreshold, MaxThreshold = 0.363, 0.95
@@ -55,12 +58,14 @@ func (c *Config) Set(place string, on bool) error {
 		c.Login = on
 	case "blink":
 		c.Blink = on
+	case "motion":
+		c.Motion = on
 	case "emitter":
 		c.Emitter = on
 	case "all":
 		c.Lock, c.Sudo, c.Polkit, c.Login = on, on, on, on
 	default:
-		return errors.New("unknown place " + place + ": use lock, sudo, polkit, login, blink, emitter or all")
+		return errors.New("unknown place " + place + ": use lock, sudo, polkit, login, blink, motion, emitter or all")
 	}
 	return nil
 }

@@ -28,7 +28,7 @@ const (
 	measureTime = 6 * time.Second
 	// A half-closed eye scores a little lower than an open one.
 	blinkMargin = 0.15
-	noBlink     = "no blink seen"
+	noLife      = "no blink or head turn seen"
 	enrollTime  = 60 * time.Second
 	shotsWanted = 12
 	maxFaces    = 5
@@ -354,11 +354,14 @@ func (s *server) auth(p peer, uid uint32, req core.Request, send func(core.Event
 		return core.Event{}, errors.New("too many failed looks, use the password")
 	}
 	looking := "looking"
-	if cfg.Blink {
+	switch {
+	case cfg.Blink && cfg.Motion:
+		looking = "looking-move"
+	case cfg.Blink:
 		looking = "looking-blink"
 	}
 	a := s.recognise(uid, place, cfg, func() { send(core.Event{Msg: looking}) })
-	if !a.OK && (a.Reason == "" || a.Reason == noBlink) {
+	if !a.OK && (a.Reason == "" || a.Reason == noLife) {
 		s.data.Lock()
 		s.fails[uid] = append(s.fails[uid], time.Now())
 		s.data.Unlock()
@@ -433,8 +436,9 @@ func (s *server) measure(uid uint32) (core.Event, error) {
 	return ev, nil
 }
 
-// recognise needs two matching frames, and a blink if that is on. Reason stays
-// empty for a plain mismatch.
+// recognise needs two matching frames and, unless that check is off, a sign of
+// life: a blink, or if allowed a turn of the head. Reason stays empty for a plain
+// mismatch.
 func (s *server) recognise(uid uint32, place string, cfg core.Config, started func()) (a core.Attempt) {
 	start := time.Now()
 	a = core.Attempt{When: start, Place: place}
@@ -472,7 +476,8 @@ func (s *server) recognise(uid uint32, place string, cfg core.Config, started fu
 		limit = blinkTime
 	}
 	var blink core.Blink
-	matches, matched, blinked := 0, false, !cfg.Blink
+	var turn core.Turn
+	matches, matched, alive := 0, false, !cfg.Blink
 	for time.Since(start) < limit {
 		f, err := s.engine.Next(cam, false)
 		if err != nil {
@@ -482,29 +487,34 @@ func (s *server) recognise(uid uint32, place string, cfg core.Config, started fu
 		if f.Shot == nil {
 			matches = 0
 			blink.Reset()
+			turn.Reset()
 			continue
 		}
 		score := core.Best(faces, f.Shot)
 		a.Score = max(a.Score, score)
-		// The blink must be of the same face, not of someone beside a photo.
+		// It must be the same face that moves, not someone beside a photo.
 		if score < cfg.Threshold-blinkMargin {
-			matched, blinked = false, !cfg.Blink
+			matched, alive = false, !cfg.Blink
 			blink.Reset()
-		} else if cfg.Blink && blink.Add(f.Crop) {
-			blinked = true
+			turn.Reset()
+		} else if cfg.Blink {
+			// Both see every frame, so neither loses its place.
+			blinked := blink.Add(f.Crop)
+			turned := cfg.Motion && turn.Add(f.Marks)
+			alive = alive || blinked || turned
 		}
 		if score < cfg.Threshold {
 			matches = 0
 		} else if matches++; matches == 2 {
 			matched = true
 		}
-		if matched && blinked {
+		if matched && alive {
 			a.OK = true
 			return
 		}
 	}
 	if matched {
-		a.Reason = noBlink
+		a.Reason = noLife
 	}
 	return
 }

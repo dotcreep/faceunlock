@@ -224,12 +224,13 @@ func (w *window) places(c core.Config, haveFace bool) {
 		{"sudo", "sudo in the terminal", ""},
 		{"polkit", "Admin dialogs", ""},
 		{"login", "Sign in after boot", "Save your password below to open the keyring too"},
-		{"blink", "Require a blink", "So that a printed photo is not enough"},
+		{"blink", "Require a sign of life", "A blink, so that a printed photo is not enough"},
+		{"motion", "A small head turn also counts", "Easier than blinking on cue"},
 	} {
 		s := adw.NewSwitchRow()
 		s.SetTitle(p.title)
 		s.SetSubtitle(p.note)
-		on := c.Enabled(p.key) || (p.key == "blink" && c.Blink)
+		on := c.Enabled(p.key) || (p.key == "blink" && c.Blink) || (p.key == "motion" && c.Motion)
 		s.SetActive(on)
 		// Turning off stays possible without a face.
 		s.SetSensitive(haveFace || on)
@@ -271,7 +272,7 @@ func (w *window) keyring(saved, haveFace bool) {
 func (w *window) attempts(list []core.Attempt) {
 	g := w.group("Recent attempts", "")
 	test := button("Test recognition", func() {
-		w.say("Look at the camera and blink once")
+		w.say("Look at the camera, then blink or turn your head a little")
 		w.call(core.Request{Op: "test"}, nil, func(ev core.Event, err error) {
 			switch {
 			case err != nil:
