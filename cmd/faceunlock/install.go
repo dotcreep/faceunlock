@@ -222,6 +222,12 @@ func install(dry bool) error {
 	}
 	for _, args := range [][]string{{"daemon-reload"}, {"enable", "faceunlockd.service"}, {"restart", "faceunlockd.service"}, {"enable", "faceunlock-refresh.service"}, {"enable", "--now", "faceunlock-refresh.path"}} {
 		if err := systemctl(args...); err != nil {
+			// A wrong SELinux rule must not leave the service down: without
+			// it, sudo and admin dialogs still work.
+			if args[0] == "restart" && selinux() && semodule("-r", "faceunlock") == nil {
+				fmt.Println("removed the SELinux rule again and restarting the service")
+				systemctl("restart", "faceunlockd.service")
+			}
 			return err
 		}
 	}
