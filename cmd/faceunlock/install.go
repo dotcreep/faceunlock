@@ -220,12 +220,16 @@ func install(dry bool) error {
 			return fmt.Errorf("SELinux rule: %w", err)
 		}
 	}
+	// systemd refuses to start a service that just failed several times.
+	// An error here only means there was nothing to clear.
+	exec.Command("/usr/bin/systemctl", "reset-failed", "faceunlockd.service").Run()
 	for _, args := range [][]string{{"daemon-reload"}, {"enable", "faceunlockd.service"}, {"restart", "faceunlockd.service"}, {"enable", "faceunlock-refresh.service"}, {"enable", "--now", "faceunlock-refresh.path"}} {
 		if err := systemctl(args...); err != nil {
 			// A wrong SELinux rule must not leave the service down: without
 			// it, sudo and admin dialogs still work.
 			if args[0] == "restart" && selinux() && semodule("-r", "faceunlock") == nil {
 				fmt.Println("removed the SELinux rule again and restarting the service")
+				systemctl("reset-failed", "faceunlockd.service")
 				systemctl("restart", "faceunlockd.service")
 			}
 			return err
