@@ -89,12 +89,30 @@ func main() {
 		log.Fatal(err)
 	}
 	log.Print("listening on ", socket)
+	ready()
 	for {
 		c, err := l.Accept()
 		if err != nil {
 			log.Fatal(err)
 		}
 		go s.serve(c.(*net.UnixConn))
+	}
+}
+
+// ready tells systemd that requests are answered now, so "restart" waits while
+// the models load.
+func ready() {
+	addr := os.Getenv("NOTIFY_SOCKET")
+	if addr == "" {
+		return
+	}
+	c, err := net.Dial("unixgram", addr)
+	if err == nil {
+		_, err = c.Write([]byte("READY=1"))
+		c.Close()
+	}
+	if err != nil {
+		log.Print("notify: ", err)
 	}
 }
 

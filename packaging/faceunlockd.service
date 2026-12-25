@@ -3,6 +3,7 @@ Description=Face unlock service
 After=dbus.service systemd-logind.service
 
 [Service]
+Type=notify
 ExecStart=/usr/local/libexec/faceunlock/faceunlockd
 LoadCredentialEncrypted=faceunlock.key:/etc/faceunlock/key.cred
 StateDirectory=faceunlock
