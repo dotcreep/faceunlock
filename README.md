@@ -105,7 +105,7 @@ Know the limits:
 - **This is weaker than a strong password, Face ID or Windows Hello.** There is no depth sensing. The liveness check stops a flat photo, but a printed face with the eyes cut out held over a real person, or a print bent into a curve or a mask, could pass it. `faceunlock off motion` removes the head turn, which is the easier of the two to fool with a bent print.
 - The default threshold (0.50) has not been evaluated against a large set of faces. Measure it with the people around you.
 - The installer creates `/etc/pam.d/polkit-1` and `/etc/pam.d/gdm-password` from the vendor files. They are rebuilt automatically when a system update changes the originals; edits you make to these two copies are overwritten.
-- With SELinux, the installer adds a small rule (`packaging/faceunlock.cil`) so the login and lock screens may reach the service. It lets the login screen domain (`xdm_t`) use the socket label of face unlock and connect to unconfined services.
+- With SELinux, the installer adds a small rule (`packaging/faceunlock.cil`) so the login and lock screens may reach the service. It lets the login screen domain (`xdm_t`) write to generic sockets under `/run` and connect to unconfined services, which is wider than face unlock strictly needs.
 - If GDM sign-in ever misbehaves, switch to a text console (Ctrl+Alt+F3), sign in with your password and run `sudo faceunlock uninstall`.
 
 ## Uninstall
