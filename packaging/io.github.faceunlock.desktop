@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Face Unlock
+Comment=Sign in by looking at the camera
+Exec=/usr/local/bin/faceunlock-settings
+Icon=avatar-default-symbolic
+Categories=GNOME;GTK;Settings;

@@ -1,0 +1,30 @@
+[Unit]
+Description=Face unlock service
+After=dbus.service systemd-logind.service
+
+[Service]
+ExecStart=/usr/local/libexec/faceunlock/faceunlockd
+LoadCredentialEncrypted=faceunlock.key:/etc/faceunlock/key.cred
+StateDirectory=faceunlock
+StateDirectoryMode=0700
+RuntimeDirectory=faceunlock
+RuntimeDirectoryMode=0755
+Restart=on-failure
+RestartSec=2
+
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+DevicePolicy=closed
+DeviceAllow=char-video4linux rw
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,12 @@
+[Unit]
+Description=Shows when face unlock uses the camera
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/local/libexec/faceunlock/faceunlock tray
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target
