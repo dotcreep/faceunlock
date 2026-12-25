@@ -37,3 +37,11 @@ check "missing helper behaves like a refusal" 'exit 127' "result=failure"
 check "saved password is handed to the rules below" 'echo "S right-password"; exit 0' "result=success"
 check "old saved password is not handed on" 'echo "S old-password"; exit 0' "out of date"
 check "no password without an accepted face" 'echo "S right-password"; exit 1' "result=failure"
+
+# Without shadow= the system's own helper decides; it must refuse a wrong one.
+printf '#!/bin/sh\necho "S surely-not-the-password"; exit 0\n' >"$dir/helper"
+printf 'auth sufficient %s helper=%s\nauth required pam_permit.so\n' "$module" "$dir/helper" >"$dir/faceunlock-test"
+case $("$dir/run" "$dir" "$user" </dev/null || true) in
+*"out of date"*) echo "ok   the system check refuses a wrong password" ;;
+*) echo "FAIL system password check" && exit 1 ;;
+esac

@@ -1,0 +1,10 @@
+; The login and lock screens run as xdm_t, which may not talk to a service's
+; socket. Give face unlock's socket its own label and allow just that.
+(type faceunlock_runtime_t)
+(roletype object_r faceunlock_runtime_t)
+(typeattributeset file_type faceunlock_runtime_t)
+(allow faceunlock_runtime_t tmpfs_t (filesystem (associate)))
+(allow xdm_t faceunlock_runtime_t (dir (getattr search)))
+(allow xdm_t faceunlock_runtime_t (sock_file (getattr write)))
+(allow xdm_t unconfined_service_t (unix_stream_socket (connectto)))
+(filecon "/run/faceunlock(/.*)?" any (system_u object_r faceunlock_runtime_t ((s0) (s0))))

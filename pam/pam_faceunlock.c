@@ -24,21 +24,58 @@
 #define HELPER "/usr/local/libexec/faceunlock/faceunlock"
 #define LINE_MAX_LEN 600
 
-// password_current reports whether secret still is the user's password.
+// system_accepts asks unix_chkpwd, the helper pam_unix uses. SELinux lets login
+// programs run it even where they may not read /etc/shadow themselves.
+static int system_accepts(const char *user, const char *secret) {
+	int fd[2];
+	if (pipe2(fd, O_CLOEXEC) != 0)
+		return 0;
+	// The password is short enough to fit in the pipe before anyone reads it.
+	ssize_t length = (ssize_t)strlen(secret) + 1;
+	int written = write(fd[1], secret, length) == length;
+	close(fd[1]);
+
+	char path[] = "/usr/sbin/unix_chkpwd", name[256], mode[] = "nonull";
+	int fits = snprintf(name, sizeof name, "%s", user) < (int)sizeof name;
+	char *args[] = {path, name, mode, NULL}, *envp[] = {NULL};
+	posix_spawn_file_actions_t actions;
+	posix_spawn_file_actions_init(&actions);
+	posix_spawn_file_actions_adddup2(&actions, fd[0], 0);
+	posix_spawn_file_actions_addopen(&actions, 1, "/dev/null", O_WRONLY, 0);
+	posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0);
+	pid_t pid;
+	int spawned = written && fits && posix_spawn(&pid, path, &actions, NULL, args, envp) == 0;
+	posix_spawn_file_actions_destroy(&actions);
+	close(fd[0]);
+	if (!spawned)
+		return 0;
+	int status;
+	pid_t got;
+	do {
+		got = waitpid(pid, &status, 0);
+	} while (got < 0 && errno == EINTR);
+	return got == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+// password_current reports whether secret still is the user's password. With
+// shadow_path, for testing, it checks that file instead of asking the system.
 static int password_current(const char *user, const char *secret, const char *shadow_path) {
+	struct sigaction deflt = {.sa_handler = SIG_DFL}, saved;
+	if (!shadow_path) {
+		sigaction(SIGCHLD, &deflt, &saved);
+		int accepted = system_accepts(user, secret);
+		sigaction(SIGCHLD, &saved, NULL);
+		return accepted;
+	}
 	char buf[4096];
 	struct spwd entry, *found = NULL;
-	if (shadow_path) {
-		FILE *f = fopen(shadow_path, "re");
-		if (!f)
-			return 0;
-		while (fgetspent_r(f, &entry, buf, sizeof buf, &found) == 0 && found)
-			if (strcmp(found->sp_namp, user) == 0)
-				break;
-		fclose(f);
-	} else if (getspnam_r(user, &entry, buf, sizeof buf, &found) != 0) {
+	FILE *f = fopen(shadow_path, "re");
+	if (!f)
 		return 0;
-	}
+	while (fgetspent_r(f, &entry, buf, sizeof buf, &found) == 0 && found)
+		if (strcmp(found->sp_namp, user) == 0)
+			break;
+	fclose(f);
 	if (!found || !found->sp_pwdp || found->sp_pwdp[0] != '$')
 		return 0;
 	struct crypt_data *data = calloc(1, sizeof *data);

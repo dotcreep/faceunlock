@@ -23,6 +23,8 @@ const (
 	policy   = "/usr/share/polkit-1/actions/io.github.faceunlock.policy"
 	desktop  = "/usr/local/share/applications/io.github.faceunlock.desktop"
 	trayUnit = "/etc/systemd/user/faceunlock-tray.service"
+	// semodule takes the module name from the file name.
+	selinuxModule = share + "/faceunlock.cil"
 )
 
 var pamServices = []string{"sudo", "polkit-1", "gdm-password"}
@@ -42,6 +44,7 @@ var files = []struct {
 	{"packaging/io.github.faceunlock.desktop", desktop, 0o644},
 	{"packaging/faceunlock-tray.service", trayUnit, 0o644},
 	{"bin/pam_faceunlock.so", libexec + "/pam_faceunlock.so", 0o755},
+	{"packaging/faceunlock.cil", selinuxModule, 0o644},
 	{"packaging/faceunlock-refresh.service", "/etc/systemd/system/faceunlock-refresh.service", 0o644},
 	{"packaging/faceunlock-refresh.path", "/etc/systemd/system/faceunlock-refresh.path", 0o644},
 }
@@ -83,6 +86,17 @@ func userSystemctl(args ...string) error {
 		return errors.New("no desktop user")
 	}
 	return systemctl(append([]string{"--user", "--machine=" + name + "@.host"}, args...)...)
+}
+
+func selinux() bool {
+	_, err := os.Stat("/sys/fs/selinux/enforce")
+	return err == nil
+}
+
+func semodule(args ...string) error {
+	c := exec.Command("/usr/sbin/semodule", args...)
+	c.Stdout, c.Stderr = os.Stdout, os.Stderr
+	return c.Run()
 }
 
 func makeKey() error {
@@ -167,7 +181,7 @@ func install(dry bool) error {
 		for _, f := range files {
 			fmt.Println("copy    ", f.to)
 		}
-		fmt.Println("link    ", cliLink, "\ncreate  ", keyFile, "(if missing)\nenable   faceunlockd.service\nenable   faceunlock-refresh.path and .service\nenable   faceunlock-tray.service for every user, start it now")
+		fmt.Println("link    ", cliLink, "\ncreate  ", keyFile, "(if missing)\nenable   faceunlockd.service\nadd      SELinux rule for the login screen (if SELinux is on)\nenable   faceunlock-refresh.path and .service\nenable   faceunlock-tray.service for every user, start it now")
 		for _, e := range edits {
 			how := "add one line to"
 			if !e.exists {
@@ -198,6 +212,13 @@ func install(dry bool) error {
 	}
 	if err := makeKey(); err != nil {
 		return fmt.Errorf("key: %w", err)
+	}
+	// Before the restart, so the socket is created with its new label.
+	if selinux() {
+		fmt.Println("adding the SELinux rule for the login screen (takes a moment)")
+		if err := semodule("-i", selinuxModule); err != nil {
+			return fmt.Errorf("SELinux rule: %w", err)
+		}
 	}
 	for _, args := range [][]string{{"daemon-reload"}, {"enable", "faceunlockd.service"}, {"restart", "faceunlockd.service"}, {"enable", "faceunlock-refresh.service"}, {"enable", "--now", "faceunlock-refresh.path"}} {
 		if err := systemctl(args...); err != nil {
@@ -271,6 +292,11 @@ func uninstall(purge bool) error {
 	}
 	if err := systemctl("disable", "--now", "faceunlockd.service"); err != nil {
 		fmt.Println("service was not running")
+	}
+	if selinux() {
+		if err := semodule("-r", "faceunlock"); err != nil {
+			fmt.Println("SELinux rule was not installed")
+		}
 	}
 	paths := []string{cliLink}
 	for _, f := range files {
